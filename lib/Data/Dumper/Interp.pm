@@ -756,15 +756,12 @@ sub _Do {
         $ovopt = $objects->{$key} ? "tagged" : "transparent"
       }
       elsif ($key eq 'overloads') {
-        if (!defined($objects->{$key})) {
-          $ovopt = "tagged";
-        }
-        elsif ($objects->{$key} =~ /^(?:tagged|transparent|ignore)$/) {
+        if (u($objects->{$key}) =~ /^(?:tagged|transparent|ignore)$/) {
           $ovopt = $objects->{$key}
         }
-        else { confess "Invalid 'overloads' sub-opt value '$objects->{$key}'" }
+        else { confess "Invalid 'overloads' sub-opt value '",u($objects->{$key}),"'\n" }
       }
-      elsif ($key eq 'objects') { }
+      elsif ($key eq 'objects') { } # replaces hashref below
       else {
         confess "Objects hashref value has unknown key '$key'\n";
       }
@@ -2442,7 +2439,7 @@ Data::Dumper::Interp - interpolate Data::Dumper output into strings for human co
   say addrvis refaddr($href);  # 457:1c9
 
   # Stringify objects
-  { use bigint;
+  { use bignum;
     my $struct = { debt => 999_999_999_999_999_999.02 };
     say vis $struct;
       # --> {debt => (Math::BigFloat)999999999999999999.02}
@@ -2452,7 +2449,7 @@ Data::Dumper::Interp - interpolate Data::Dumper output into strings for human co
     say visnew->viso($struct);
      OR
     say visnew->Objects(0)->vis($struct);
-      # --> {debt => bless({...lots of stuff...},'Math::BigInt')}
+      # --> {debt => bless({...lots of stuff...},'Math::BigFloat')}
   }
 
   # Wide characters are readable
@@ -2519,7 +2516,7 @@ Utilities are also provided to quote strings for /bin/sh.
 =head2 ivis I<'string to be interpolated'>
 
 Returns the argument with variable references and escapes interpolated
-as in in Perl double-quotish strings, but using Data::Dumper to
+like in in Perl double-quotish strings, but using Data::Dumper to
 format variable values.
 
 C<$var> is replaced by its value,
@@ -2557,14 +2554,14 @@ C<hvis> formats key => value pairs in parenthesis.
 =head2 FUNCTION (and METHOD) VARIATIONS
 
 Variations of the above five functions have extra characters
-in their names to imply options.
+prefixed or appended to their names to imply options.
 For example C<ivisq>, C<visq> etc. are like C<ivis> etc. but
 show strings in single-quoted form (implied by the 'B<q>' suffix).
 
-There are no fixed function names; you can use any modifier
-characters in any order, prefixed or suffixed to the primary name
-with optional '_' separators.
-The function will be I<generated> when it is imported or first called as a method.
+There are no fixed function names; modifier
+characters may appear in any order and the function will be
+I<generated> when imported or first called as a method.
+Optional '_' separators may also be used.
 
 The available modifier characters are:
 
@@ -2605,7 +2602,7 @@ to format arguments using 'vis' in tracebacks (see L<Carp>).
 
 =head1 Import options
 
-By default the following are guaranteed to be imported:
+By default at least the following are imported:
 
  ivis  dvis    vis  avis  hvis
  ivisq dvisq   visq avisq hvisq rvis rvisq
@@ -2616,7 +2613,7 @@ By default the following are guaranteed to be imported:
 
 The following special import tags are available:
 
-  :DEFAULT - imports the functions listed above (useful with other :tags)
+  :DEFAULT - imports the above default functions (useful with other :tags)
 
   :all     - Imports all function variations, spelled with modifier
              letters appended to the basic name in alphabetical order.
@@ -2627,33 +2624,6 @@ The following special import tags are available:
   :debug   - Show functions/methods as they are generated
 
   :Optionname=VALUE - Set global variable '$Optionname' to eval(VALUE).
-
-=for HIDE =head2 The :all import tag
-=for HIDE Z<> Z<>
-=for HIDE
-=for HIDE   use Data::Dumper::Interp qw/:all/;
-=for HIDE
-=for HIDE This generates and imports methods uing all possible combinations of
-=for HIDE I<< <NUMBER> >>,C<l>,C<o>,C<q>, and C<r>,
-=for HIDE in alphabetical order, with NUMBER <= 2.
-=for HIDE There are 119 variations, too many to remember.
-=for HIDE
-=for HIDE You only need to know the basic names
-=for HIDE
-=for HIDE   ivis, dvis, vis, avis, and hvis
-=for HIDE
-=for HIDE and the possible suffixes and their
-=for HIDE order (I<< <NUMBER> >>,C<l>,C<o>,C<q>,C<r>).
-=for HIDE
-=for HIDE For example, one function is C<< B<avis2lq> >>, which
-=for HIDE
-=for HIDE  * Formats multiple arguments as an array ('avis')
-=for HIDE  * Decends at most 2 levels into structures ('2')
-=for HIDE  * Returns a comma-separated list *without* parenthesis ('l')
-=for HIDE  * Shows strings in single-quoted form ('q')
-=for HIDE
-=for HIDE You could have used alternate names for the same function such as C<avis2ql>,
-=for HIDE C<q2avisl>, C<q_2_avis_l> etc. if called as methods or explicitly imported.
 
 Instead of importing functions in advance, you can
 call them as methods and import only the C<visnew> function:
@@ -2730,12 +2700,12 @@ returns the same string as
 
 These work the same way as variables/methods in Data::Dumper.
 
-Each config method has a corresponding global variable
-in package C<Data::Dumper::Interp> which provides the default value.
-
 When a config method is called without arguments the current value is returned,
 and when called with an argument the value is changed and
 the object is returned so that calls can be chained.
+
+Each config method has a corresponding global variable
+in package C<Data::Dumper::Interp> which provides the default value.
 
 =head2 MaxStringwidth(I<INTEGER>)
 
@@ -2746,7 +2716,7 @@ the object is returned so that calls can be chained.
 Longer strings are truncated and I<Truncsuffix> appended.
 MaxStringwidth=0 (the default) means no length limit.
 
-If I<Trunctailwidth> is set, characters are deleted from the middle, leaving
+If I<Trunctailwidth> is set, characters are elided from the middle, leaving
 that many characters from the end of the string.
 
 =head2 Foldwidth(I<INTEGER>)
@@ -2775,21 +2745,19 @@ or array-, hash-, scalar-, or glob- deref operators;
 in that case the first overloaded operator found will be evaluated,
 the object replaced by the result, and the check repeated.
 
-By default, "(classname)" is prepended to the result of an overloaded operator
-to make clear what happened.
+By default, a "(classname)" prefix is included to make clear what happened.
 
 =head2 Objects(I<< {objects => VALUE, overloads => OVOPT} >>)
 
 This form, passing a hashref,
-allows passing additional options for blessed objects:
+allows additional sub-options for blessed objects:
 
 =over
 
 B<overloads =E<gt> "tagged"> (the default): "(classname)" is prepended to the result when an overloaded operator is evaluated.
 
-B<overloads =E<gt> "transparent"> : The overload results
-will appear unadorned, i.e. they will look as if the overload result
-was the original value.
+B<overloads =E<gt> "transparent"> : The overload result
+will appear unadorned, i.e. it will appear as if it were the original value.
 
 B<overloads =E<gt> "ignore"> : Overloaded operators are not evaluated at all;
 the original object's abbreviated refaddr is shown
@@ -2797,8 +2765,8 @@ the original object's abbreviated refaddr is shown
 
 =back
 
-The I<objects> value indicates whether and for which classes special
-object handling is enabled (false, "1", "classname" or [list of classnames]).
+The I<objects> sub-option indicates which classes are specially handled:
+"1" for all classes (the default),  "classname", or [list of classnames].
 
 =head2 Refaddr(I<BOOL>)
 
@@ -2829,7 +2797,7 @@ The avilable options are:
 
 =over 4
 
-=item "unicode"
+=item "unicode" (the default)
 
 Printable ("graphic")
 characters are shown as themselves rather than hex escapes, and
@@ -2906,12 +2874,12 @@ object back into the global variables.  For example
   visnew->MaxStringwidth(50)->Refaddr(1)->set_defaults();
 
 would set the C<$Data::Dumper::Interp::MaxStringwidth>
-and <$Data::Dumper::Interp::Refaddr>
+and C<$Data::Dumper::Interp::Refaddr>
 variables, without risk of uncaught spelling errors.
 
 =head2 B<reset_defaults>
 
-The C<reset_defaults> method sets all Configuration variables to original default values.
+Restores all Configuration variables to built-in default values.
 
 =head1
 
@@ -2921,15 +2889,14 @@ The C<reset_defaults> method sets all Configuration variables to original defaul
 
 =head2 u I<SCALAR>
 
-Returns the argument ($_ by default) if it is defined, otherwise
-the string "undef".
+Returns the argument ($_ by default) if it is defined, otherwise "undef".
 
 =head2 quotekey
 
 =head2 quotekey I<SCALAR>
 
 Returns the argument ($_ by default) if it is a valid bareword,
-otherwise a "quoted string".
+otherwise a '"quoted string"'.
 
 =head2 qsh
 
@@ -2945,7 +2912,7 @@ it is returned as-is, without quotes.
 If the argument is a ref but is not an object which stringifies,
 then vis() is called and the resulting string quoted.
 An undefined value is shown as C<undef> without quotes;
-as a special case to avoid ambiguity the string 'undef' is always "quoted".
+as a special case to avoid ambiguity the string 'undef' is always quoted.
 
 =head2 qshpath I<$might_have_tilde_prefix>
 
@@ -2989,10 +2956,9 @@ an attempt to display them with C<ivis> will fail.  For example:
 =item Multiply-referenced items
 
 If a structure contains several refs to the same item,
-the first ref will be visualized by showing the referenced item
-as you might expect.
+the first ref will be visualized as you might expect.
 
-However subsequent refs will look like C<< $VAR1->place >>
+Subsequent refs will look like C<< $VAR1->place >>
 where C<place> is the location of the first ref in the overall structure.
 This is how Data::Dumper indicates that the ref is a copy of the first
 ref and thus points to the same datum.
