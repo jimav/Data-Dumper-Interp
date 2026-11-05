@@ -10,8 +10,7 @@ use feature qw/signatures/;
 
 use t_DDITestUtil qw/test_addrvis
                      get_addrvis_ndigits get_addrvis_seen get_addrvis_dec_abbrs
-                     get_addrvis_SHARED_MARK get_addrvis_HEX_FIRST
-                     get_addrvis_NDIG_USES_HEX/;
+                     get_addrvis_HEX_FIRST get_addrvis_NDIG_USES_HEX/;
 
 use Scalar::Util qw(refaddr);
 use List::Util qw(shuffle);
@@ -34,7 +33,7 @@ sub fmtra($s) { get_addrvis_NDIG_USES_HEX ? sprintf("0x%x",$s) : $s }
   my ($ndigits, @addresses);
   sub check_addresses() {
     for my $value (@addresses) {
-      test_addrvis($value, $ndigits, 0);
+      test_addrvis($value, $ndigits, $value); # (arg, exp_ndigits, exp_value)
     }
   }
 

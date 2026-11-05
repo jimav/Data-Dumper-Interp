@@ -14,7 +14,7 @@ use parent 'Exporter';
 our @EXPORT = qw/test_addrvis test_addrvis_result parse_addrvis_result
                  get_addrvis_ndigits set_addrvis_ndigits
                  get_addrvis_seen get_addrvis_dec_abbrs
-                 get_addrvis_SHARED_MARK get_addrvis_HEX_FIRST
+                 get_addrvis_HEX_FIRST
                  get_addrvis_NDIG_USES_HEX
                  get_addrvis_USING_THREADS_SHARED
                 /;
@@ -22,7 +22,6 @@ our @EXPORT = qw/test_addrvis test_addrvis_result parse_addrvis_result
 BEGIN{
   # Directly re-export the DDI functions so if they are constants
   # dead code can be removed from tests.
-  *get_addrvis_SHARED_MARK = *Data::Dumper::Interp::_ADDRVIS_SHARED_MARK;
   *get_addrvis_HEX_FIRST = *Data::Dumper::Interp::_ADDRVIS_HEX_FIRST;
   *get_addrvis_NDIG_USES_HEX = *Data::Dumper::Interp::_ADDRVIS_NDIG_USES_HEX;
   *get_addrvis_USING_THREADS_SHARED = *Data::Dumper::Interp::_USING_THREADS_SHARED;
@@ -33,27 +32,28 @@ sub get_addrvis_ndigits()     { $Data::Dumper::Interp::addrvis_ndigits // oops}
 sub set_addrvis_ndigits($nd)  { $Data::Dumper::Interp::addrvis_ndigits = $nd; }
 sub get_addrvis_seen()        { $Data::Dumper::Interp::addrvis_seen // oops}
 sub get_addrvis_dec_abbrs()   { $Data::Dumper::Interp::addrvis_dec_abbrs // oops}
-#sub get_addrvis_SHARED_MARK() { Data::Dumper::Interp::_ADDRVIS_SHARED_MARK() // oops}
 #sub get_addrvis_HEX_FIRST()   { Data::Dumper::Interp::_ADDRVIS_HEX_FIRST() // oops}
 #sub get_addrvis_NDIG_USES_HEX()   { Data::Dumper::Interp::_ADDRVIS_NDIG_USES_HEX() // oops}
 
 
 sub parse_addrvis_result($input) {
-  # RETURNS ($type, $decimalpart, $hexpart, $has_shared_mark)
+  # RETURNS ($type, $decimalpart, $hexpart,$sid_dec, $sid_hex)
 
   # We don't care where a shared-object marker is as long as it is within the <...>
   $input =~ /\A(.*?)\<(.*)>\z/ or oops "mal-formed addrvis result: ",vis($input);
   my ($type, $rest) = ($1, $2);
-  my $has_shared_mark = ($rest =~ s/\Q${\get_addrvis_SHARED_MARK()}\E//g);
   # Currently the order is dec:hex
-  my ($dec, $hex) = ($rest =~ /\A(\d+):([0-9a-fA-F]+)\z/)
-    or oops "mal-formed addrvis value: ",vis($input);
+  $rest =~ qr/^ ([\da-fA-F]+):([\da-fA-F]+) (?: \[S:([\da-fA-F]+):([\da-fA-F]+)\] )? $/x
+    or oops "mal-formed addrvis value: ",dvis('$input $rest');
+  my ($dec, $hex, $shared_dec, $shared_hex) =
+                 get_addrvis_HEX_FIRST ? ($2, $1, $4, $3) : ($1, $2, $3, $4);
 
-  return($type, $dec, $hex, $has_shared_mark);
+  return($type, $dec, $hex, $shared_dec, $shared_hex);
 }
 
-sub test_addrvis_result($value, $exp_ndigits, $is_shared, $got) {
+sub test_addrvis_result($got, $exp_ndigits, $value, $shared_id=undef) {
   # If $value is undef, accept any value
+oops unless $exp_ndigits < 20 && $value =~ /^\d+$/ && ($shared_id//0) =~ /^\d+$/;
   my ($decchars, $hexchars) =
     defined($value)
       ? (substr($value, -$exp_ndigits), substr(sprintf("%x",$value), -$exp_ndigits))
@@ -61,18 +61,22 @@ sub test_addrvis_result($value, $exp_ndigits, $is_shared, $got) {
     ;
   my $max_lz = $exp_ndigits - 1;
 
-  my ($type, $dec, $hex, $has_shared_mark) = parse_addrvis_result($got);
+  my ($type, $dec, $hex, $shared_dec, $shared_hex) = parse_addrvis_result($got);
 
-  if ($is_shared) {
-    croak "Expecting shared-data-mark in addrvis result ", vis($got)
-      unless $has_shared_mark;
+  if (defined $shared_id) {
+    croak "Expecting shared-data-id in addrvis result ", vis($got)
+      unless defined $shared_dec;
   } else {
-    croak "UNEXPECTED shared-data-mark in addrvis result ", vis($got)
-      if $has_shared_mark;
+    croak "UNEXPECTED shared-data-id in addrvis result ", vis($got)
+      if defined $shared_dec;
   }
 
   if ($dec !~ /\A0{0,$max_lz}$decchars\z/ ||  $hex !~ /\A0{0,$max_lz}$hexchars\z/) {
-    croak "Wrong addrvis(${\u($value)}) result ${\vis($got)} : expecting dec=$decchars hex=$hexchars  (got $dec $hex)\n"
+    croak "Wrong addrvis(${\u($value)}) result ${\vis($got)} : expecting dec=$decchars hex=$hexchars  (got $dec $hex)\n",
+      dvis('   $got   $exp_ndigits\n'),
+      "       value=",sprintf("%d=0x%x\n", $value, $value),
+      "   shared_id=",(defined($shared_id) ? sprintf("%d=0x%x", $shared_id, $shared_id) : "undef"),
+      "\n";
   }
   if (length($dec) > $exp_ndigits) {
     croak "decimal part exceeds $exp_ndigits digits in addrvis result ${\vis($got)}\n";
@@ -82,14 +86,14 @@ sub test_addrvis_result($value, $exp_ndigits, $is_shared, $got) {
   }
   if (wantarray) {
     # Return parsed components to facilitate further checks
-    return($type, $dec, $hex, $has_shared_mark);
+    return ($type, $dec, $hex, $shared_dec, $shared_hex);
   }
   return 1;  # e.g. so can do "ok(test(...))";
 }
 
-sub test_addrvis($value, $exp_ndigits, $is_shared) {
-  my $got = Data::Dumper::Interp::addrvis($value);
-  test_addrvis_result($value, $exp_ndigits, $is_shared, $got);
+sub test_addrvis($arg, $exp_ndigits, $exp_value, $exp_shared_id=undef) {
+  my $got = Data::Dumper::Interp::addrvis($arg);
+  test_addrvis_result($got, $exp_ndigits, $exp_value, $exp_shared_id)
 }
 
 1;

@@ -2,10 +2,10 @@
 
 8.002 - Fix crash with arithmetic overloads which don't work with
         ordinary numbers (e.g. Date::Time objects).
-        Don't call Data::Structure::Util::circular_off if the
-        item being dumped was shared (causes segfault, see
-        https://rt.cpan.org/Ticket/Display.html?id=182560)
-        Small doc tweaks.
+        Don't call Data::Structure::Util::circular_off with threads::shared
+        (segfault, see https://rt.cpan.org/Ticket/Display.html?id=182560).
+        New addrvis output form showing both refaddr and shared-id.
+        Doc tweaks.
 8.001 - Simplify diaagnostic for dvis interpolation error
         Maybe handle recursion from tie handlers.
         Fix undefined warning if :debug import tag was used.

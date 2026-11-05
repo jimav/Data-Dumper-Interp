@@ -65,7 +65,7 @@ use overload ();
 # Not a constant because it is too difficult to ensure that we are
 # not loaded by some library module loaded by the user (or a test!)
 # before loading threads.
-sub _USING_THREADS_SHARED() { $INC{"threads/shared.pm"} && $INC{"threads.pm"} }
+sub _USING_THREADS_SHARED() { $threads::threads && $threads::shared::threads_shared }
 
 ############################ Exports #######################################
 # Short-hand functions/methods are generated on demand (i.e. if imported or
@@ -342,7 +342,6 @@ around       [qw/Values Useqq Quotekeys Trailingcomma Pad Varname Quotekeys
 # The number of digits shown increases when collisions occur.
 # The arg can be a numeric address or a ref from which the addr is taken.
 # If a ref the result is REFTYPEorOBJTYPE<dec:hex> otherwise just <dec:hex>
-use constant _ADDRVIS_SHARED_MARK => "S*";
 our $addrvis_ndigits = 3;
 our $addrvis_seen    = {};   # (mark).full (decimal) address => (dont-care-what-value-is)
 our $addrvis_dec_abbrs = {}; # (mark).(abbreviated decimal digits) => d-c-value
@@ -355,18 +354,27 @@ sub _abbr_dec($) {
   #substr( sprintf("%0*d", $addrvis_ndigits, $addr), -$addrvis_ndigits )
   substr($addr, -$addrvis_ndigits); # avoid insignificant leading 0s
 }
+sub _incr_ndigits_if_needed($) {
+  my $addr = shift;
+  if (! exists $addrvis_seen->{$addr}) {
+    my $dec_abbr = _abbr_dec($addr);
+    while (exists $addrvis_dec_abbrs->{$dec_abbr}) {
+      # Increase abbreviation length and re-build hash of abbreviations
+      ++$addrvis_ndigits;
+      %$addrvis_dec_abbrs = map{ (_abbr_dec($_) => 1) } keys %$addrvis_seen;
+      $dec_abbr = _abbr_dec($addr);
+    }
+    $addrvis_dec_abbrs->{$dec_abbr} = 1;
+    $addrvis_seen->{$addr} = 1;
+  }
+}
 sub _refaddrdechex($) {  # Returns just "<hex:dec>" (possibly marked as shared)
   my $arg = shift // return("undef");
-  my $addr;
-  my $shared_mark = "";
+  my ($addr, $shared_id);
   if (ref($arg) ne "") {
-    if (_USING_THREADS_SHARED
-                    && defined(my $id = threads::shared::is_shared($arg))) {
-      $addr = $id;
-      $shared_mark = _ADDRVIS_SHARED_MARK;
-    } else {
-      $addr = refaddr($arg)
-    }
+    $addr = refaddr($arg);
+    $shared_id = threads::shared::is_shared($arg) # undef if not shared
+      if _USING_THREADS_SHARED;
   }
   elsif (looks_like_number($arg)) { $addr = $arg }
   else {
@@ -375,33 +383,21 @@ sub _refaddrdechex($) {  # Returns just "<hex:dec>" (possibly marked as shared)
     return ""
   }
 
-  if (! exists $addrvis_seen->{$shared_mark.$addr}) {
-    my $dec_abbr = _abbr_dec($addr);
-    while (exists $addrvis_dec_abbrs->{$shared_mark.$dec_abbr}) {
-      # Increase abbreviation length and re-build hash of abbreviations
-      ++$addrvis_ndigits;
-      %$addrvis_dec_abbrs = map{
-         my ($item_mark, $item_addr) = (/^((?:\Q${\_ADDRVIS_SHARED_MARK}\E)?\K)(\d+)$/)
-           or die;
-         oops if $item_addr == $addr;
-         (($item_mark._abbr_dec($item_addr)) => 1)
-      }
-      keys %$addrvis_seen;
-      $dec_abbr = _abbr_dec($addr);
-    }
-    $addrvis_dec_abbrs->{$shared_mark.$dec_abbr} = 1;
-    $addrvis_seen->{$shared_mark.$addr} = 1;
-  }
-  # NB must be matched my $addrvis_re !
-  '<'.$shared_mark._abbr_dec($addr).':'._abbr_hex($addr).'>'
+  _incr_ndigits_if_needed($addr);
+  _incr_ndigits_if_needed($shared_id) if defined($shared_id);
+
+  my $r = '<'._abbr_dec($addr).':'._abbr_hex($addr);
+  $r .= '[S:'._abbr_dec($shared_id).':'._abbr_hex($shared_id).']' if defined $shared_id;
+  $r .= '>';
+  return $r # NB result must be matched my $addrvis_re !
 }#_refaddrdechex
 use constant _ADDRVIS_HEX_FIRST => 0; # <hex:dec>?   (used by tests)
 use constant _ADDRVIS_NDIG_USES_HEX => 0; # maxdigits is based on hex value
-my $addrvis_re = qr/\<(?:\Q${\_ADDRVIS_SHARED_MARK}\E)?\d+:[\da-fA-F]+\>/;
+my $addrvis_re = qr/\< \d+:[\da-fA-F]+ (?: \[S:\d+:[\da-fA-F]+\] )? \>/x;
 
 sub addrvis(_) {
   my $arg = shift // return("undef");
-  my $r = _refaddrdechex($arg);  # hex:dec with possible shared-mem indicator
+  my $r = _refaddrdechex($arg);  # <hex:dec> with possible shared-mem id
   ref($arg).$r
 }
 sub addrvisl(_) {
@@ -847,7 +843,7 @@ sub _Do {
   #
   # circular_off() segfaults on shared objects so try to avoid in that case.
   # NB This DOES NOT detect shared objects inside a non-shared container.
-  if (_USING_THREADS_SHARED && threads::shared::is_shared($original)) {
+  if (_USING_THREADS_SHARED) { # && threads::shared::is_shared($original)) {
     # skip
   } else {
     circular_off($modified);
@@ -2681,7 +2677,7 @@ I<"undef"> is returned if the argument is undefined.
 Croaks if the argument is defined but not a number or reference.
 
 If a ref refers to a shared variable (see L<threads::shared>)
-then the internal ID is used and a distinguishing mark is included.
+then the shared-data-ID is included as well.
 
 C<addrvis_digits(NUMBER)> forces a minimum width
 and C<addrvis_forget()> discards past values and resets to 3 digits.
@@ -2992,11 +2988,11 @@ will all show the address of the referenced thing.
 =item threads::shared support
 
 When the address of a shared variable is shown
-(e.d. when the B<Refaddr> option is enabled or if calling B<addrvis()>),
-the variable's I<globally unique ID> shown instead of the C<refaddr>.
+(e.g. when the B<Refaddr> option is enabled or if calling B<addrvis()>),
+the variable's I<global shared ID> is shown in addition to the local I<refaddr>.
 
-(The C<refaddr> of a shared variable is misleading; it refers
-to a thread-local intermediary and may be different in
+(The C<refaddr> of a shared variable refers
+to a thread-local proxy and may be different in
 each thread even though the same shared object is being referenced).
 
 Relatedly, the C<$VAR> references in default Data::Dumper output are
@@ -3088,8 +3084,9 @@ they may be important when communicating to a human.
 
 =item *
 
-References to shared variables (see L<threads::shared>) are shown correctly
-with the C<Refaddr> feature.  Data::Dumper's C<$VAR> expressions are usually
+The C<Refaddr> feature shows the globally-unique shared ID of
+shared variables (see L<threads::shared>), as well as the local refaddr.
+Data::Dumper's C<$VAR> expressions are usually
 incorrect when shared variables are involved.
 
 =back
