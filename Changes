@@ -1,7 +1,10 @@
 (Recent) Revision history for Perl extension Data-Dumper-Interp
 
-8.002 - [IN PROGRES] Fix crash with arithmetic overloads which don't work with
+8.002 - Fix crash with arithmetic overloads which don't work with
         ordinary numbers (e.g. Date::Time objects).
+        Don't call Data::Structure::Util::circular_off if the
+        item being dumped was shared (causes segfault, see
+        https://rt.cpan.org/Ticket/Display.html?id=182560)
         Small doc tweaks.
 8.001 - Simplify diaagnostic for dvis interpolation error
         Maybe handle recursion from tie handlers.

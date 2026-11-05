@@ -62,6 +62,11 @@ use Sub::Identify qw/sub_name sub_fullname get_code_location/;
 use File::Basename qw/basename/;
 use overload ();
 
+# Not a constant because it is too difficult to ensure that we are
+# not loaded by some library module loaded by the user (or a test!)
+# before loading threads.
+sub _USING_THREADS_SHARED() { $INC{"threads/shared.pm"} && $INC{"threads.pm"} }
+
 ############################ Exports #######################################
 # Short-hand functions/methods are generated on demand (i.e. if imported or
 # called as a method) based on a naming convention.
@@ -339,28 +344,26 @@ around       [qw/Values Useqq Quotekeys Trailingcomma Pad Varname Quotekeys
 # If a ref the result is REFTYPEorOBJTYPE<dec:hex> otherwise just <dec:hex>
 use constant _ADDRVIS_SHARED_MARK => "S*";
 our $addrvis_ndigits = 3;
-our $addrvis_seen    = {};   # full (decimal) address => undef
-our $addrvis_dec_abbrs = {}; # abbreviated decimal digits => undef
+our $addrvis_seen    = {};   # (mark).full (decimal) address => (dont-care-what-value-is)
+our $addrvis_dec_abbrs = {}; # (mark).(abbreviated decimal digits) => d-c-value
 sub _abbr_hex($) {
-  # Preserve a _ADDRVIS_SHARED_MARK prefix, if present
-  local $_ = shift;
-  /^((?:\Q${\_ADDRVIS_SHARED_MARK}\E)?\K)(.*)/ or die;
-  $1.substr(sprintf("%0*x", $addrvis_ndigits, $2), -$addrvis_ndigits)
+  my $addr = shift;
+  substr( sprintf("%0*x", $addrvis_ndigits, $addr), -$addrvis_ndigits )
 }
 sub _abbr_dec($) {
-  # Strip off _ADDRVIS_SHARED_MARK prefix, if present
-  local $_ = shift;
-  /^((?:\Q${\_ADDRVIS_SHARED_MARK}\E)?\K)(.*)/ or die;
-  substr(sprintf("%0*d", $addrvis_ndigits, $2), -$addrvis_ndigits)
+  my $addr = shift;
+  #substr( sprintf("%0*d", $addrvis_ndigits, $addr), -$addrvis_ndigits )
+  substr($addr, -$addrvis_ndigits); # avoid insignificant leading 0s
 }
 sub _refaddrdechex($) {  # Returns just "<hex:dec>" (possibly marked as shared)
   my $arg = shift // return("undef");
-  my $refstr = ref($arg);
   my $addr;
-  if ($refstr ne "") {
-    if ($INC{"threads/shared.pm"}
+  my $shared_mark = "";
+  if (ref($arg) ne "") {
+    if (_USING_THREADS_SHARED
                     && defined(my $id = threads::shared::is_shared($arg))) {
-      $addr = _ADDRVIS_SHARED_MARK.$id;
+      $addr = $id;
+      $shared_mark = _ADDRVIS_SHARED_MARK;
     } else {
       $addr = refaddr($arg)
     }
@@ -372,18 +375,30 @@ sub _refaddrdechex($) {  # Returns just "<hex:dec>" (possibly marked as shared)
     return ""
   }
 
-  if (! exists $addrvis_seen->{$addr}) {
+  if (! exists $addrvis_seen->{$shared_mark.$addr}) {
     my $dec_abbr = _abbr_dec($addr);
-    while (exists $addrvis_dec_abbrs->{$dec_abbr}) {
+    while (exists $addrvis_dec_abbrs->{$shared_mark.$dec_abbr}) {
+      # Increase abbreviation length and re-build hash of abbreviations
       ++$addrvis_ndigits;
-      %$addrvis_dec_abbrs = map{ (_abbr_dec($_) => undef) } keys %$addrvis_seen;
+      %$addrvis_dec_abbrs = map{
+         my ($item_mark, $item_addr) = (/^((?:\Q${\_ADDRVIS_SHARED_MARK}\E)?\K)(\d+)$/)
+           or die;
+         oops if $item_addr == $addr;
+         (($item_mark._abbr_dec($item_addr)) => 1)
+      }
+      keys %$addrvis_seen;
       $dec_abbr = _abbr_dec($addr);
     }
-    $addrvis_dec_abbrs->{$dec_abbr} = undef;
-    $addrvis_seen->{$addr} = undef;
+    $addrvis_dec_abbrs->{$shared_mark.$dec_abbr} = 1;
+    $addrvis_seen->{$shared_mark.$addr} = 1;
   }
-  '<'._abbr_dec($addr).':'._abbr_hex($addr).'>'
-}
+  # NB must be matched my $addrvis_re !
+  '<'.$shared_mark._abbr_dec($addr).':'._abbr_hex($addr).'>'
+}#_refaddrdechex
+use constant _ADDRVIS_HEX_FIRST => 0; # <hex:dec>?   (used by tests)
+use constant _ADDRVIS_NDIG_USES_HEX => 0; # maxdigits is based on hex value
+my $addrvis_re = qr/\<(?:\Q${\_ADDRVIS_SHARED_MARK}\E)?\d+:[\da-fA-F]+\>/;
+
 sub addrvis(_) {
   my $arg = shift // return("undef");
   my $r = _refaddrdechex($arg);  # hex:dec with possible shared-mem indicator
@@ -828,8 +843,15 @@ sub _Do {
 
   $our_result //= $self->_postprocess_DD_result($dd_result, $original);
 
-  # Allow deletion of the possibly-recursive clone
-  circular_off($modified);
+  # Allow garbage-collection of the possibly-recursive clone.
+  #
+  # circular_off() segfaults on shared objects so try to avoid in that case.
+  # NB This DOES NOT detect shared objects inside a non-shared container.
+  if (_USING_THREADS_SHARED && threads::shared::is_shared($original)) {
+    # skip
+  } else {
+    circular_off($modified);
+  }
   $dd->Values([]);
 
   &_RestorePunct;
@@ -1403,8 +1425,6 @@ my $anyvname_re =
                     | [-+!\$\&\;i"'().,\@\/:<>?\[\]\~\^\\] /x;
 
 my $anyvname_or_refexpr_re = qr/ ${anyvname_re} | ${curlies_re} /x;
-
-my $addrvis_re = qr/\<\d+:(?:\Q${\_ADDRVIS_SHARED_MARK}\E)?[\da-fA-F]+\>/;
 
 sub __unmagic_atom() {  # edits $_
 ##  # FIXME this probably could omit the ([^'"]*?) bc there is never anything
