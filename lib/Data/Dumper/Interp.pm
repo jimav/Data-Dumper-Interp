@@ -2659,25 +2659,22 @@ Use the C<:debug> import tag to see function/method generation.
 
 =head1 Showing Abbreviated Addresses
 
-=head2 addrvis I<REF_or_NUMBER>
+=head2 addrvis I<REF_or_NUMBER_or_undef>
 
-Returns a string showing an address or number in both decimal and
-hexadecimal, abbreviated to only the last few digits.
-
+If the arg is a REF, the result is similar to C<ref> but shows the address
+in both decimal and hexadecimal, abbreviated to only the last few digits.
 The number of digits starts at 3 and increases over time if necessary
 to keep new results unambiguous.
 
-For REFs, the result is like I<< "HASHE<lt>457:1c9E<gt>" >>
-or I<< "Package::NameE<lt>457:1c9E<gt>" >>.
-
-If the argument is a plain number, just the abbreviated value
-is returned, e.g. I<< "E<lt>457:1c9E<gt>" >>.
-
-I<"undef"> is returned if the argument is undefined.
-Croaks if the argument is defined but not a number or reference.
-
 If a ref refers to a shared variable (see L<threads::shared>)
 then the shared-data-ID is included as well.
+
+If the arg is a plain number, then it's abbreviated value is displayed
+for example I<< "E<lt>457:1c9E<gt>" >>.
+
+If the arg is undefined then I<"undef"> is returned.
+
+Otherwise croaks.
 
 C<addrvis_digits(NUMBER)> forces a minimum width
 and C<addrvis_forget()> discards past values and resets to 3 digits.
@@ -2761,7 +2758,8 @@ or array-, hash-, scalar-, or glob- deref operators;
 in that case the first overloaded operator found will be evaluated,
 the object replaced by the result, and the check repeated.
 
-By default, a "(classname)" prefix is included to make clear what happened.
+By default, "(classname)" is prefixed to overload results
+to make clear what happened.
 
 =head2 Objects(I<< {objects => VALUE, overloads => OVOPT} >>)
 
@@ -2781,12 +2779,9 @@ the original object's abbreviated refaddr is shown
 
 =back
 
-The I<objects> sub-option indicates which classes are specially handled:
-"1" for all classes (the default),  "classname", or [list of classnames].
-
 =head2 Refaddr(I<BOOL>)
 
-If true, references are identified as with C<addrvis>.
+If true, the memory address in a ref is identified as with C<addrvis>.
 
 =head2 Sortkeys(I<SUBREF>)
 
@@ -2800,7 +2795,7 @@ value, e.g. "A.20" sorts before "A.100".  See C<Data::Dumper> documentation.
 =over
 
 (The result may be "double quoted" anyway if wide characters are present,
-depending on the version of Data::Dumper.)
+depending on your version of Data::Dumper.)
 
 =back
 
@@ -2825,21 +2820,18 @@ Show ASCII control characters using single "control picture" characters:
 '␤' is shown for newline instead of '\n', and
 similarly ␀ ␇ ␈ ␛ ␌ ␍ ␉ for \0 \a \b \e \f \r \t.
 
-Every character occupies the same space with a fixed-width font, but
+Every character is the same size in a fixed-width font, but
 the tiny "control picures" can be hard to read;
 to see traditional \n etc.  while still seeing wide characters as themselves,
 set C<Useqq> to just "unicode";
 
 =item "octets"
 
-Optimize for viewing binary strings (i.e. strings of octets, not "wide"
-characters).  Octal escapes are shown instead of \n, \r, etc.
+Optimize for viewing binary strings of bytes instead of characters.
 
 =item "showspaces"
 
 Make space characters visible (as '␣').
-
-(An older "spacedots" option used Middle Dot for this purpose)
 
 =item "condense"
 
@@ -2850,7 +2842,8 @@ For example
   my $str = unpack "b*", $s;
   say $str;
     -->00000000000000000000000000000001
-  say visnew->Useqq("unicode:condense")->visl($str);
+  $Data::Dumper::Interp::Useqq("unicode:condense");
+  say visnew->visl($str);  # 'l' omits quotemarks
     -->⸨0×31⸩1
 
 =item "underscores"
@@ -2905,7 +2898,7 @@ Restores all Configuration variables to built-in default values.
 
 =head2 u I<SCALAR>
 
-Returns the argument ($_ by default) if it is defined, otherwise "undef".
+Returns the argument ($_ by default) if defined, else "undef".
 
 =head2 quotekey
 
@@ -2954,9 +2947,9 @@ This mechanism has some limitations:
 @_ may show incorrect values except immediately after sub entry.
 For example after "shift" @_ will appear to still have the original arguments.
 
-A lexical ("my") sub creates a closure, and variables in visible scopes
-which are not actually referenced by your code may not exist in the closure;
-an attempt to display them with C<ivis> will fail.  For example:
+Within closures, variables in containing scopes may not be accessible
+if they are not referenced by your code within the closure.
+For example:
 
     our $global;
     sub outerfunc {
@@ -2967,7 +2960,6 @@ an attempt to display them with C<ivis> will fail.  For example:
       &inner();
     }
     &outerfunc;
-
 
 =item Multiply-referenced items
 
@@ -3035,8 +3027,8 @@ Printable Unicode characters appear as themselves instead of \x{ABCD}.
 Note: If your data contains 'wide characters', you should
 C<< use open IO => ':locale'; >> or otherwise arrange to
 encode the output for your terminal.
-You'll also want C<< use utf8; >> if your Perl source is written
-using utf8 characters outside the ASCII range.
+You'll also want C<< use utf8; >> if your Perl source file is
+encoded in utf8 and includes non-ASCII characters.
 
 Undecoded binary octets (e.g. data read from a 'binmode' file)
 will still be escaped as individual bytes.
