@@ -3,7 +3,7 @@ use FindBin qw($Bin);
 use lib $Bin;
 use t_Common qw/oops/; # strict, warnings, Carp, etc.
 use t_TestCommon ':silent', # Test2::V0 etc.
-                  qw/bug displaystr fmt_codestring timed_run
+                  qw/bug displaystr timed_run
                      mycheckeq_literal mycheck @quotes
                      $debug/;
 use feature qw/signatures/;
