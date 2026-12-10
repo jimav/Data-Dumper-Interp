@@ -368,8 +368,15 @@ sub _incr_ndigits_if_needed($) {
     $addrvis_seen->{$addr} = 1;
   }
 }
-sub _refaddrdechex($) {  # Returns just "<hex:dec>" (possibly marked as shared)
+sub _dechex($$) {
+  my ($addr, $hd) = @_;
+  length($hd)==2 ? _abbr_dec($addr).':'._abbr_hex($addr) :
+  $hd eq "h" ? _abbr_hex($addr) :
+  $hd eq "d" ? _abbr_dec($addr) : oops;
+}
+sub _refaddrdechex($;$) {  # Returns just "<hex:dec>" (possibly marked as shared)
   my $arg = shift // return("undef");
+  my $hd = shift // "hd"; # "h", "d", or "hd"
   my ($addr, $shared_id);
   if (ref($arg) ne "") {
     $addr = refaddr($arg);
@@ -386,18 +393,19 @@ sub _refaddrdechex($) {  # Returns just "<hex:dec>" (possibly marked as shared)
   _incr_ndigits_if_needed($addr);
   _incr_ndigits_if_needed($shared_id) if defined($shared_id);
 
-  my $r = '<'._abbr_dec($addr).':'._abbr_hex($addr);
-  $r .= '[S:'._abbr_dec($shared_id).':'._abbr_hex($shared_id).']' if defined $shared_id;
+  my $r = '<'._dechex($addr, $hd);
+  $r .= '[S:'._dechex($shared_id, $hd).']' if defined $shared_id;
   $r .= '>';
-  return $r # NB result must be matched my $addrvis_re !
+  return $r # NB result (with $hb="hb") must be matched my $addrvis_re !
 }#_refaddrdechex
 use constant _ADDRVIS_HEX_FIRST => 0; # <hex:dec>?   (used by tests)
 use constant _ADDRVIS_NDIG_USES_HEX => 0; # maxdigits is based on hex value
 my $addrvis_re = qr/\< \d+:[\da-fA-F]+ (?: \[S:\d+:[\da-fA-F]+\] )? \>/x;
 
-sub addrvis(_) {
+sub addrvis(_;$) {
   my $arg = shift // return("undef");
-  my $r = _refaddrdechex($arg);  # <hex:dec> with possible shared-mem id
+  my $hd  = shift // "hd"; # "h", "d", or "hd"
+  my $r = _refaddrdechex($arg, $hd);  # <hex:dec> with possible shared-mem id
   ref($arg).$r
 }
 sub addrvisl(_) {
@@ -2713,9 +2721,9 @@ returns the same string as
 
 These work the same way as variables/methods in Data::Dumper.
 
-When a config method is called without arguments the current value is returned,
-and when called with an argument the value is changed and
-the object is returned so that calls can be chained.
+When a config method is called with an argument the value is changed
+and the object returned to allow chaining; with no argument the current
+value is returned.
 
 Each config method has a corresponding global variable
 in package C<Data::Dumper::Interp> which provides the default value.
@@ -2727,7 +2735,7 @@ in package C<Data::Dumper::Interp> which provides the default value.
 =head2 Trunctailwidth(I<INTEGER>)
 
 Longer strings are truncated and I<Truncsuffix> appended.
-MaxStringwidth=0 (the default) means no length limit.
+MaxStringwidth=0 (the default) means no limit.
 
 If I<Trunctailwidth> is set, characters are elided from the middle, leaving
 that many characters from the end of the string.
@@ -2781,7 +2789,7 @@ the original object's abbreviated refaddr is shown
 
 =head2 Refaddr(I<BOOL>)
 
-If true, the memory address in a ref is identified as with C<addrvis>.
+If true, the memory address in a ref is shown as with C<addrvis>.
 
 =head2 Sortkeys(I<SUBREF>)
 
@@ -2818,7 +2826,7 @@ characters are shown as themselves rather than hex escapes, and
 
 Show ASCII control characters using single "control picture" characters:
 '␤' is shown for newline instead of '\n', and
-similarly ␀ ␇ ␈ ␛ ␌ ␍ ␉ for \0 \a \b \e \f \r \t.
+␀ ␇ ␈ ␛ ␌ ␍ ␉ for \0 \a \b \e \f \r \t.
 
 Every character is the same size in a fixed-width font, but
 the tiny "control picures" can be hard to read;
@@ -2842,8 +2850,9 @@ For example
   my $str = unpack "b*", $s;
   say $str;
     -->00000000000000000000000000000001
-  $Data::Dumper::Interp::Useqq("unicode:condense");
-  say visnew->visl($str);  # 'l' omits quotemarks
+  say vis($str);
+    -->"⸨0×31⸩1"
+  say visl($str);  # 'l' omits quotemarks
     -->⸨0×31⸩1
 
 =item "underscores"
@@ -2877,14 +2886,17 @@ See C<Data::Dumper> documentation.
 
 As an alternative to directly setting the global variables listed above,
 the corresponding I<methods> can be called on an object
-and finally the C<set_defaults> method, which stores whatever settings are in the
-object back into the global variables.  For example
+and finally the C<set_defaults> method, which stores whatever settings are
+in the object back into the global variables.  For example
 
   visnew->MaxStringwidth(50)->Refaddr(1)->set_defaults();
 
-would set the C<$Data::Dumper::Interp::MaxStringwidth>
-and C<$Data::Dumper::Interp::Refaddr>
-variables, without risk of uncaught spelling errors.
+is the equivalent of
+
+  $Data::Dumper::Interp::MaxStringwidth = 50;
+  $Data::Dumper::Interp::Refaddr = 1;
+
+but without risk of uncaught spelling errors.
 
 =head2 B<reset_defaults>
 
@@ -2913,7 +2925,7 @@ otherwise a '"quoted string"'.
 
 The string ($_ by default) is quoted if necessary for parsing
 by the shell (/bin/sh), which has different quoting rules than Perl.
-On Win32 quoting is for cmd.com.
+On Win32 qsh tries to do something appropriate.
 
 If the string contains only "shell-safe" ASCII characters
 it is returned as-is, without quotes.
